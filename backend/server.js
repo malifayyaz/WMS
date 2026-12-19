@@ -33,6 +33,7 @@ const periodCloseRoutes = require('./routes/periodCloseRoutes');
 const openingBalanceRoutes = require('./routes/openingBalanceRoutes');
 const annealingPersonRoutes = require('./routes/annealingPersonRoutes');
 const settingsRoutes = require('./routes/settingsRoutes');
+const stockLedgerRoutes = require('./routes/stockLedgerRoutes');
 
 const { reconcileAllPendingOrders } = require('./utils/stockService');
 
@@ -97,6 +98,7 @@ app.use('/api/period-close', authMiddleware, periodCloseRoutes);
 app.use('/api/opening-balances', authMiddleware, openingBalanceRoutes);
 app.use('/api/annealing-persons', authMiddleware, annealingPersonRoutes);
 app.use('/api/settings', authMiddleware, settingsRoutes);
+app.use('/api/stock-ledger', authMiddleware, stockLedgerRoutes);
 
 app.use(errorHandler);
 

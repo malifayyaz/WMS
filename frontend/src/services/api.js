@@ -300,3 +300,10 @@ export const settingsAPI = {
   getSettings: () => api.get('/settings'),
   updateSetting: (key, data) => api.put(`/settings/${key}`, data),
 };
+
+// Monthly Stock Ledger (read-only, viewers allowed)
+export const stockLedgerAPI = {
+  getPurchases: (params) => api.get('/stock-ledger/purchases', { params }),
+  getSales: (params) => api.get('/stock-ledger/sales', { params }),
+  getSummary: (params) => api.get('/stock-ledger/summary', { params }),
+};

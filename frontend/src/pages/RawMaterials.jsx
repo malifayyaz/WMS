@@ -21,6 +21,7 @@ import ConfirmDialog from '../components/Common/ConfirmDialog';
 import AccessDeniedSnackbar from '../components/Common/AccessDeniedSnackbar';
 import ResponsiveDialog from '../components/Common/ResponsiveDialog';
 import PageToolbar from '../components/Common/PageToolbar';
+import StockLedgerView from '../components/StockLedger/StockLedgerView';
 import { useIsMobile } from '../hooks/useBreakpoint';
 import { usePermissions } from '../hooks/usePermissions';
 
@@ -37,6 +38,8 @@ export default function RawMaterials() {
   const [summary, setSummary] = useState([]);
   const [suppliers, setSuppliers] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [scopeTab, setScopeTab] = useState('combined');
+  const [regularView, setRegularView] = useState('ledger');
   const [tab, setTab] = useState(0);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [form, setForm] = useState({
@@ -207,38 +210,81 @@ export default function RawMaterials() {
 
   return (
     <Box>
-      <Grid container spacing={2} sx={{ mb: 2 }}>
-        {summary.map((s) => (
-          <Grid item xs={12} sm={6} key={s.coilCategory}>
-            <Card>
-              <CardContent>
-                <Typography variant="subtitle2" color="text.secondary">{s.coilCategory}</Typography>
-                <Typography variant="h5" fontWeight={700}>{s.totalStock} kg</Typography>
-                <Typography variant="caption" display="block" sx={{ mt: 0.5 }}>
-                  Serves: {Array.isArray(s.wiresServed) ? s.wiresServed.join(', ') : s.wiresServed}
-                </Typography>
-                {s.lowStock && <Chip label="Low stock" color="warning" size="small" sx={{ mt: 1 }} />}
-              </CardContent>
-            </Card>
-          </Grid>
-        ))}
-      </Grid>
-
-      <Tabs
-        value={tab}
-        onChange={(_, v) => setTab(v)}
-        variant="scrollable"
-        scrollButtons="auto"
-        allowScrollButtonsMobile
-        sx={{ mb: 2 }}
+      {/* Top-level Scope Tabs: Combined | Regular | Processing */}
+      <Box
+        sx={{
+          display: 'flex',
+          flexWrap: 'wrap',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: 1.5,
+          borderBottom: '1px solid',
+          borderColor: 'divider',
+          mb: 2,
+        }}
       >
-        <Tab label="All Purchases" />
-        <Tab label="Shiplet Coil (#1–#19)" />
-        <Tab label="Patri Coil (#20 Binding)" />
-        <Tab label="Finished Wire Purchases" />
-      </Tabs>
+        <Tabs
+          value={scopeTab}
+          onChange={(_, v) => setScopeTab(v)}
+          variant="scrollable"
+          scrollButtons="auto"
+          allowScrollButtonsMobile
+        >
+          <Tab value="combined" label="Combined" sx={{ fontWeight: 700 }} />
+          <Tab value="regular" label="Regular" sx={{ fontWeight: 700 }} />
+          <Tab value="processing" label="Processing" sx={{ fontWeight: 700 }} />
+        </Tabs>
 
-      <PageToolbar sx={{ justifyContent: 'flex-end' }}>
+        {scopeTab === 'regular' && (
+          <ToggleButtonGroup
+            value={regularView}
+            exclusive
+            size="small"
+            onChange={(_, v) => v && setRegularView(v)}
+            sx={{ mb: 0.75 }}
+          >
+            <ToggleButton value="ledger" sx={{ px: 2, fontWeight: 600 }}>Ledger</ToggleButton>
+            <ToggleButton value="entries" sx={{ px: 2, fontWeight: 600 }}>Entries</ToggleButton>
+          </ToggleButtonGroup>
+        )}
+      </Box>
+
+      {scopeTab !== 'regular' || regularView === 'ledger' ? (
+        <StockLedgerView mode="purchases" scope={scopeTab} />
+      ) : (
+        <>
+          <Grid container spacing={2} sx={{ mb: 2 }}>
+            {summary.map((s) => (
+              <Grid item xs={12} sm={6} key={s.coilCategory}>
+                <Card>
+                  <CardContent>
+                    <Typography variant="subtitle2" color="text.secondary">{s.coilCategory}</Typography>
+                    <Typography variant="h5" fontWeight={700}>{s.totalStock} kg</Typography>
+                    <Typography variant="caption" display="block" sx={{ mt: 0.5 }}>
+                      Serves: {Array.isArray(s.wiresServed) ? s.wiresServed.join(', ') : s.wiresServed}
+                    </Typography>
+                    {s.lowStock && <Chip label="Low stock" color="warning" size="small" sx={{ mt: 1 }} />}
+                  </CardContent>
+                </Card>
+              </Grid>
+            ))}
+          </Grid>
+
+          <Tabs
+            value={tab}
+            onChange={(_, v) => setTab(v)}
+            variant="scrollable"
+            scrollButtons="auto"
+            allowScrollButtonsMobile
+            sx={{ mb: 2 }}
+          >
+            <Tab label="All Purchases" />
+            <Tab label="Shiplet Coil (#1–#19)" />
+            <Tab label="Patri Coil (#20 Binding)" />
+            <Tab label="Finished Wire Purchases" />
+          </Tabs>
+
+          <PageToolbar sx={{ justifyContent: 'flex-end' }}>
         <Button
           variant="outlined"
           color="warning"
@@ -412,6 +458,8 @@ export default function RawMaterials() {
             rowsPerPageOptions={[25, 50, 100]}
           />
         </TableContainer>
+      )}
+        </>
       )}
 
       <ResponsiveDialog open={dialogOpen} onClose={() => setDialogOpen(false)} maxWidth="sm" fullWidth>

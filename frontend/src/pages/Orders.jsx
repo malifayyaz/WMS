@@ -3,6 +3,7 @@ import {
   Box, Button, TextField, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Paper,
   IconButton, DialogTitle, DialogContent, DialogActions, Snackbar, Alert, CircularProgress,
   FormControl, InputLabel, Select, MenuItem, Chip, Typography, TablePagination, Stack,
+  Tabs, Tab, ToggleButton, ToggleButtonGroup,
 } from '@mui/material';
 import AddIcon from '@mui/icons-material/Add';
 import EditIcon from '@mui/icons-material/Edit';
@@ -15,6 +16,7 @@ import ConfirmDialog from '../components/Common/ConfirmDialog';
 import AccessDeniedSnackbar from '../components/Common/AccessDeniedSnackbar';
 import ResponsiveDialog from '../components/Common/ResponsiveDialog';
 import PageToolbar from '../components/Common/PageToolbar';
+import StockLedgerView from '../components/StockLedger/StockLedgerView';
 import { usePermissions } from '../hooks/usePermissions';
 import { useIsMobile } from '../hooks/useBreakpoint';
 
@@ -31,6 +33,8 @@ export default function Orders() {
   const [customers, setCustomers] = useState([]);
   const [wires, setWires] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [scopeTab, setScopeTab] = useState('combined');
+  const [regularView, setRegularView] = useState('ledger');
   const [statusFilter, setStatusFilter] = useState('');
   const [dialogOpen, setDialogOpen] = useState(false);
   const [stockPreview, setStockPreview] = useState(null);
@@ -272,7 +276,50 @@ export default function Orders() {
 
   return (
     <Box>
-      <PageToolbar>
+      {/* Top-level Scope Tabs: Combined | Regular | Processing */}
+      <Box
+        sx={{
+          display: 'flex',
+          flexWrap: 'wrap',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: 1.5,
+          borderBottom: '1px solid',
+          borderColor: 'divider',
+          mb: 2,
+        }}
+      >
+        <Tabs
+          value={scopeTab}
+          onChange={(_, v) => setScopeTab(v)}
+          variant="scrollable"
+          scrollButtons="auto"
+          allowScrollButtonsMobile
+        >
+          <Tab value="combined" label="Combined" sx={{ fontWeight: 700 }} />
+          <Tab value="regular" label="Regular" sx={{ fontWeight: 700 }} />
+          <Tab value="processing" label="Processing" sx={{ fontWeight: 700 }} />
+        </Tabs>
+
+        {scopeTab === 'regular' && (
+          <ToggleButtonGroup
+            value={regularView}
+            exclusive
+            size="small"
+            onChange={(_, v) => v && setRegularView(v)}
+            sx={{ mb: 0.75 }}
+          >
+            <ToggleButton value="ledger" sx={{ px: 2, fontWeight: 600 }}>Ledger</ToggleButton>
+            <ToggleButton value="entries" sx={{ px: 2, fontWeight: 600 }}>Entries</ToggleButton>
+          </ToggleButtonGroup>
+        )}
+      </Box>
+
+      {scopeTab !== 'regular' || regularView === 'ledger' ? (
+        <StockLedgerView mode="sales" scope={scopeTab} />
+      ) : (
+        <>
+          <PageToolbar>
         <FormControl size="small" sx={{ width: { xs: '100%', sm: 'auto' }, minWidth: { xs: 0, sm: 160 } }}>
           <InputLabel>Status</InputLabel>
           <Select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} label="Status">
@@ -443,6 +490,8 @@ export default function Orders() {
             rowsPerPageOptions={[25, 50, 100]}
           />
         </TableContainer>
+      )}
+        </>
       )}
       <ResponsiveDialog open={dialogOpen} onClose={() => setDialogOpen(false)} maxWidth="sm" fullWidth>
         <DialogTitle>{editingId ? 'Edit Order' : 'Add Order'}</DialogTitle>
