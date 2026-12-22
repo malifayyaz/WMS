@@ -3,7 +3,7 @@ const JobWork = require('../models/JobWork');
 const Customer = require('../models/Customer');
 const RawMaterial = require('../models/RawMaterial');
 const { recalcCustomerTotals } = require('../utils/transactionSyncService');
-const { restoreStockByCategory, deductStockByCategory } = require('../utils/stockService');
+const { restoreStockByCategory, deductStockByCategory, refreshLowStockAlerts } = require('../utils/stockService');
 
 const createJobWork = async (req, res, next) => {
   try {
@@ -378,6 +378,7 @@ const updateJobWork = async (req, res, next) => {
   try {
     const doc = await JobWork.findById(req.params.id);
     if (!doc) return res.status(404).json({ success: false, message: 'Record not found' });
+    const oldCustomerId = doc.customerId;
     const body = req.body;
     if (body.customerId && String(body.customerId) !== String(doc.customerId)) {
       const customer = await Customer.findById(body.customerId);
@@ -392,11 +393,15 @@ const updateJobWork = async (req, res, next) => {
     if (body.labourRatePerKg !== undefined) doc.labourRatePerKg = Number(body.labourRatePerKg);
     if (body.arrivalDate) doc.arrivalDate = new Date(body.arrivalDate);
     if (body.notes !== undefined) doc.notes = body.notes;
-    if (doc.arrivedWeightKg < doc.deliveredWeightKg) {
-      return res.status(400).json({ success: false, message: 'Arrived weight cannot be less than already delivered weight' });
+    const totalOutKg = (doc.deliveredWeightKg || 0) + (doc.returnedWeightKg || 0);
+    if (doc.arrivedWeightKg < totalOutKg) {
+      return res.status(400).json({ success: false, message: 'Arrived weight cannot be less than already delivered/returned weight' });
     }
     await doc.save();
-    await recalcCustomerTotals(doc.customerId);
+    if (oldCustomerId) await recalcCustomerTotals(oldCustomerId);
+    if (doc.customerId && String(doc.customerId) !== String(oldCustomerId)) {
+      await recalcCustomerTotals(doc.customerId);
+    }
     res.json({ success: true, data: doc, message: 'Job work record updated' });
   } catch (error) {
     next(error);
@@ -405,9 +410,27 @@ const updateJobWork = async (req, res, next) => {
 
 const deleteJobWork = async (req, res, next) => {
   try {
-    const doc = await JobWork.findByIdAndDelete(req.params.id);
+    const doc = await JobWork.findById(req.params.id);
     if (!doc) return res.status(404).json({ success: false, message: 'Record not found' });
-    await recalcCustomerTotals(doc.customerId);
+
+    // Restore factory stock for any excess deliveries on this lot
+    for (const ex of doc.excessDeliveries || []) {
+      const cat = ex.coilCategory || doc.coilCategory;
+      if (ex.weightKg > 0 && cat) {
+        await restoreStockByCategory(cat, ex.weightKg);
+      }
+    }
+    // Reverse raw stock restoration for any coil returns on this lot
+    for (const ret of doc.returns || []) {
+      const cat = ret.coilType || doc.coilCategory;
+      if (ret.weightKg > 0 && cat) {
+        await deductStockByCategory(cat, ret.weightKg);
+      }
+    }
+
+    await JobWork.findByIdAndDelete(req.params.id);
+    if (doc.customerId) await recalcCustomerTotals(doc.customerId);
+    if (doc.coilCategory) await refreshLowStockAlerts(doc.coilCategory);
     res.json({ success: true, message: 'Job work record deleted' });
   } catch (error) {
     next(error);

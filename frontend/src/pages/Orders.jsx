@@ -316,7 +316,7 @@ export default function Orders() {
       </Box>
 
       {scopeTab !== 'regular' || regularView === 'ledger' ? (
-        <StockLedgerView mode="sales" scope={scopeTab} />
+        <StockLedgerView mode="sales" scope={scopeTab} onDataChanged={fetchList} />
       ) : (
         <>
           <PageToolbar>

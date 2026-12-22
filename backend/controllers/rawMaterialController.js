@@ -294,28 +294,78 @@ const updateRawMaterial = async (req, res, next) => {
   try {
     const raw = await RawMaterial.findById(req.params.id);
     if (!raw) return res.status(404).json({ success: false, error: 'Not found', message: 'Purchase record not found' });
-    const body = { ...req.body };
-    const newWeight = body.weightInKg ?? raw.weightInKg;
-    const oldWeight = raw.weightInKg;
-    body.totalAmount = newWeight * (body.ratePerKg ?? raw.ratePerKg);
-    body.amountDue = body.totalAmount - (body.amountPaid ?? raw.amountPaid);
+    const previousValue = raw.toObject();
+    const oldSupplierId = raw.supplierId;
+    const oldCategory = raw.coilCategory;
+    const oldWeight = Number(raw.weightInKg) || 0;
 
-    // If weight increased, increase currentStock by the same delta
-    if (newWeight > oldWeight) {
-      const delta = newWeight - oldWeight;
-      body.currentStock = (raw.currentStock || 0) + delta;
+    const body = { ...req.body };
+    const newWeight = body.weightInKg !== undefined ? Number(body.weightInKg) : oldWeight;
+    const newRate = body.ratePerKg !== undefined ? Number(body.ratePerKg) : Number(raw.ratePerKg) || 0;
+    const newPaid = body.amountPaid !== undefined ? Number(body.amountPaid) : Number(raw.amountPaid) || 0;
+    const newCategory = body.coilCategory || raw.coilCategory;
+    const delta = newWeight - oldWeight;
+
+    body.weightInKg = newWeight;
+    body.ratePerKg = newRate;
+    body.totalAmount = Math.round((newWeight * newRate + Number.EPSILON) * 100) / 100;
+    if (raw.isReturn) {
+      body.amountPaid = 0;
+      body.amountDue = 0;
+      body.currentStock = 0;
+    } else {
+      body.amountDue = Math.max(0, Math.round((body.totalAmount - newPaid + Number.EPSILON) * 100) / 100);
+      if (raw.purchaseType !== 'Wire' && Math.abs(delta) > 0.0001) {
+        body.currentStock = Math.max(0, (Number(raw.currentStock) || 0) + delta);
+      }
+    }
+
+    // Sync supplierName if supplierId changed
+    const targetSupplierId = body.supplierId || raw.supplierId;
+    const supplier = targetSupplierId ? await Supplier.findById(targetSupplierId) : null;
+    if (supplier) {
+      body.supplierName = supplier.name;
+    }
+
+    // If editing a coil return, adjust factory stock for the weight/category change
+    if (raw.isReturn) {
+      if (newCategory !== oldCategory) {
+        if (oldCategory && oldWeight > 0) await restoreStockByCategory(oldCategory, oldWeight);
+        if (newCategory && newWeight > 0) await deductStockByCategory(newCategory, newWeight);
+      } else if (delta > 0 && newCategory) {
+        await deductStockByCategory(newCategory, delta);
+      } else if (delta < 0 && newCategory) {
+        await restoreStockByCategory(newCategory, Math.abs(delta));
+      }
     }
 
     const updated = await RawMaterial.findByIdAndUpdate(req.params.id, body, { new: true, runValidators: true });
-    await recalcSupplierTotals(updated.supplierId);
-    const supplier = await Supplier.findById(updated.supplierId);
-    await syncTransactionFromRawMaterial(updated, supplier?.name);
 
-    // If stock increased, fulfil any pending orders
-    if (newWeight > oldWeight) {
-      await fulfillPendingOrdersFromNewStock(updated.coilCategory);
-      await refreshLowStockAlerts(updated.coilCategory);
+    if (oldSupplierId) await recalcSupplierTotals(oldSupplierId);
+    if (updated.supplierId && String(updated.supplierId) !== String(oldSupplierId)) {
+      await recalcSupplierTotals(updated.supplierId);
     }
+
+    if (!updated.isReturn) {
+      await syncTransactionFromRawMaterial(updated, supplier?.name || updated.supplierName);
+    }
+
+    // Fulfill pending orders if stock increased, and refresh low-stock alerts on affected categories
+    if (!raw.isReturn && raw.purchaseType !== 'Wire' && delta > 0 && updated.coilCategory) {
+      await fulfillPendingOrdersFromNewStock(updated.coilCategory);
+    }
+    if (oldCategory) await refreshLowStockAlerts(oldCategory);
+    if (newCategory && newCategory !== oldCategory) await refreshLowStockAlerts(newCategory);
+
+    await logActivity({
+      req,
+      action: 'UPDATE',
+      module: 'RawMaterial',
+      description: `Updated ${updated.isReturn ? 'coil return' : 'raw material purchase'} (${updated.coilCategory}, ${updated.weightInKg} kg) for ${updated.supplierName || 'Supplier'}`,
+      documentId: updated._id,
+      previousValue,
+      newValue: updated,
+    });
 
     res.json({ success: true, data: updated, message: 'Updated successfully' });
   } catch (error) {
@@ -333,8 +383,15 @@ const deleteRawMaterial = async (req, res, next) => {
     }
     await RawMaterial.findByIdAndDelete(req.params.id);
     await deleteTransactionsForSource('RawMaterial', raw._id);
-    await recalcSupplierTotals(raw.supplierId);
+    if (raw.supplierId) await recalcSupplierTotals(raw.supplierId);
     if (raw.coilCategory) await refreshLowStockAlerts(raw.coilCategory);
+    await logActivity({
+      req,
+      action: 'DELETE',
+      module: 'RawMaterial',
+      description: `Deleted ${raw.isReturn ? 'coil return' : 'raw material purchase'} (${raw.coilCategory}, ${raw.weightInKg} kg) for ${raw.supplierName || 'Supplier'}`,
+      documentId: raw._id,
+    });
     res.json({ success: true, message: 'Deleted successfully' });
   } catch (error) {
     next(error);

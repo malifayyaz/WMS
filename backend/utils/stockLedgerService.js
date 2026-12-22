@@ -193,6 +193,8 @@ function buildMonthPurchaseLedger(opening, arrivalEvents) {
       isReturn: Boolean(ev.isReturn),
       sourceId: ev.sourceId || null,
       sourceModel: ev.sourceModel || null,
+      jobWorkId: ev.jobWorkId || null,
+      rawFields: ev.rawFields || null,
     });
   }
 
@@ -273,6 +275,10 @@ function buildMonthSalesLedger(saleEvents) {
       isReturn: Boolean(ev.isReturn),
       sourceId: ev.sourceId || null,
       sourceModel: ev.sourceModel || null,
+      jobWorkId: ev.jobWorkId || null,
+      deliveryId: ev.deliveryId || null,
+      isGroupedMultiLot: Boolean(ev.isGroupedMultiLot),
+      rawFields: ev.rawFields || null,
     });
   }
 
@@ -542,7 +548,7 @@ async function loadRecordsForChain(targetMonthStr) {
       purchaseDate: { $gte: queryStartDate, $lte: targetEnd },
     })
       .select(
-        'supplierName coilCategory purchaseType weightInKg ratePerKg totalAmount purchaseDate isReturn isOpeningBalance createdAt'
+        'supplierId supplierName coilCategory purchaseType weightInKg ratePerKg totalAmount amountPaid paymentMethod paidBy bundles notes purchaseDate isReturn isOpeningBalance createdAt'
       )
       .lean(),
 
@@ -550,7 +556,7 @@ async function loadRecordsForChain(targetMonthStr) {
       orderDate: { $gte: queryStartDate, $lte: targetEnd },
     })
       .select(
-        'customerName wireNumber coilCategory initialWeightKg finalWeightKg ratePerKg totalAmount orderDate isReturn createdAt'
+        'customerId customerName wireNumber wireSize coilCategory initialWeightKg finalWeightKg ratePerKg totalAmount amountPaid paymentMethod soldBy notes orderDate isReturn isAnnealed createdAt'
       )
       .lean(),
 
@@ -563,7 +569,7 @@ async function loadRecordsForChain(targetMonthStr) {
       ],
     })
       .select(
-        'customerName coilCategory arrivedWeightKg coilRatePerKg arrivalDate deliveries excessDeliveries returns createdAt'
+        'customerId customerName coilCategory inputMaterialType arrivedWeightKg coilRatePerKg labourRatePerKg arrivalDate notes deliveries excessDeliveries returns createdAt'
       )
       .lean(),
   ]);
@@ -659,6 +665,19 @@ function computeFromLoadedData(loaded, scope, categoryFilter) {
         isReturn: isRet,
         sourceId: String(rm._id),
         sourceModel: 'RawMaterial',
+        rawFields: {
+          supplierId: rm.supplierId ? String(rm.supplierId) : '',
+          coilCategory: normalizeRecordCategory(rm.coilCategory),
+          weightInKg: weight,
+          ratePerKg: rate,
+          amountPaid: Number(rm.amountPaid) || 0,
+          paymentMethod: rm.paymentMethod || 'Cash',
+          paidBy: rm.paidBy || '',
+          bundles: Number(rm.bundles) || 0,
+          purchaseDate: rm.purchaseDate,
+          notes: rm.notes || '',
+          isReturn: isRet,
+        },
         _sortTime: rm.createdAt ? new Date(rm.createdAt).getTime() : 0,
         _sortId: String(rm._id),
       });
@@ -692,6 +711,23 @@ function computeFromLoadedData(loaded, scope, categoryFilter) {
         isReturn: isRet,
         sourceId: String(ord._id),
         sourceModel: 'Order',
+        rawFields: {
+          customerId: ord.customerId ? String(ord.customerId) : '',
+          wireNumber: ord.wireNumber != null ? Number(ord.wireNumber) : '',
+          wireSize: ord.wireSize || '',
+          coilCategory: normalizeRecordCategory(ord.coilCategory),
+          initialWeightKg: Number(ord.initialWeightKg) || 0,
+          finalWeightKg: ord.finalWeightKg != null && Number(ord.finalWeightKg) > 0 ? Number(ord.finalWeightKg) : null,
+          weightKg: weight,
+          ratePerKg: rate,
+          amountPaid: Number(ord.amountPaid) || 0,
+          paymentMethod: ord.paymentMethod || 'Cash',
+          soldBy: ord.soldBy || '',
+          orderDate: ord.orderDate,
+          notes: ord.notes || '',
+          isReturn: isRet,
+          isAnnealed: Boolean(ord.isAnnealed),
+        },
         _sortTime: ord.createdAt ? new Date(ord.createdAt).getTime() : 0,
         _sortId: String(ord._id),
       });
@@ -733,6 +769,15 @@ function computeFromLoadedData(loaded, scope, categoryFilter) {
               isReturn: false,
               sourceId: String(jw._id),
               sourceModel: 'JobWork',
+              jobWorkId: String(jw._id),
+              rawFields: {
+                customerId: jw.customerId ? String(jw.customerId) : '',
+                coilCategory: jwCat,
+                arrivedWeightKg: arrivedW,
+                coilRatePerKg: coilRate,
+                arrivalDate: jw.arrivalDate,
+                notes: jw.notes || '',
+              },
               _sortTime: jw.createdAt ? new Date(jw.createdAt).getTime() : 0,
               _sortId: String(jw._id),
             });
@@ -771,6 +816,19 @@ function computeFromLoadedData(loaded, scope, categoryFilter) {
                 isReturn: false,
                 sourceId: String(del.deliveryGroupId),
                 sourceModel: 'JobWorkDelivery',
+                jobWorkId: String(jw._id),
+                deliveryId: String(del._id),
+                _fragmentCount: 0,
+                isGroupedMultiLot: false,
+                rawFields: {
+                  deliveredDate: del.deliveredDate,
+                  wireNumber: del.wireNumber != null ? Number(del.wireNumber) : '',
+                  weightKg: 0,
+                  labourRatePerKg: labourRate,
+                  coilRatePerKg: Number(del.coilRatePerKg) || Number(jw.coilRatePerKg) || 0,
+                  bundles: Number(del.bundles) || 0,
+                  notes: del.notes || '',
+                },
                 _sortTime: new Date(del.deliveredDate).getTime(),
                 _sortId: String(del.deliveryGroupId),
               });
@@ -778,6 +836,9 @@ function computeFromLoadedData(loaded, scope, categoryFilter) {
             const agg = groupedDeliveries.get(gKey);
             agg.weightKg += w;
             agg.amount += labourAmt;
+            agg._fragmentCount += 1;
+            agg.isGroupedMultiLot = agg._fragmentCount > 1;
+            agg.rawFields.weightKg = agg.weightKg;
           } else {
             pushBucket(salesByMonth, mKey, {
               rowType: 'processing_delivery',
@@ -792,6 +853,18 @@ function computeFromLoadedData(loaded, scope, categoryFilter) {
               isReturn: false,
               sourceId: String(del._id || jw._id),
               sourceModel: 'JobWorkDelivery',
+              jobWorkId: String(jw._id),
+              deliveryId: String(del._id),
+              isGroupedMultiLot: false,
+              rawFields: {
+                deliveredDate: del.deliveredDate,
+                wireNumber: del.wireNumber != null ? Number(del.wireNumber) : '',
+                weightKg: w,
+                labourRatePerKg: labourRate,
+                coilRatePerKg: Number(del.coilRatePerKg) || Number(jw.coilRatePerKg) || 0,
+                bundles: Number(del.bundles) || 0,
+                notes: del.notes || '',
+              },
               _sortTime: new Date(del.deliveredDate).getTime(),
               _sortId: String(del._id || jw._id),
             });
@@ -827,6 +900,14 @@ function computeFromLoadedData(loaded, scope, categoryFilter) {
           isReturn: false,
           sourceId: String(ex._id || jw._id),
           sourceModel: 'JobWorkExcessDelivery',
+          jobWorkId: String(jw._id),
+          rawFields: {
+            deliveryDate: ex.deliveryDate,
+            weightKg: w,
+            saleRatePerKg: saleRate,
+            coilCategory: exCat,
+            note: ex.note || '',
+          },
           _sortTime: ex.createdAt ? new Date(ex.createdAt).getTime() : new Date(ex.deliveryDate).getTime(),
           _sortId: String(ex._id || jw._id),
         });
@@ -854,6 +935,14 @@ function computeFromLoadedData(loaded, scope, categoryFilter) {
           isReturn: true,
           sourceId: String(ret._id || jw._id),
           sourceModel: 'JobWorkReturn',
+          jobWorkId: String(jw._id),
+          rawFields: {
+            returnDate: ret.returnDate,
+            weightKg: w,
+            coilType: retCat,
+            reason: ret.reason || '',
+            note: ret.note || '',
+          },
           _sortTime: ret.createdAt ? new Date(ret.createdAt).getTime() : new Date(ret.returnDate).getTime(),
           _sortId: String(ret._id || jw._id),
         });

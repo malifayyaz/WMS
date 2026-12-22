@@ -172,21 +172,95 @@ const updateOrder = async (req, res, next) => {
     const order = await Order.findById(req.params.id);
     if (!order) return res.status(404).json({ success: false, error: 'Order not found', message: 'Order not found' });
     const previousValue = order.toObject();
+    const oldCustomerId = order.customerId;
+    const oldCoilCategory = order.coilCategory;
+    const oldStockDeductedKg = Number(order.stockDeductedKg) || 0;
+    const oldEffectiveWeight = (Number(order.finalWeightKg) > 0 ? Number(order.finalWeightKg) : Number(order.initialWeightKg)) || 0;
+
     const body = applyWireFields({ ...req.body });
-    const weight = body.finalWeightKg ?? order.finalWeightKg ?? order.initialWeightKg;
-    const rate = body.ratePerKg ?? order.ratePerKg;
-    const paid = body.amountPaid ?? order.amountPaid;
-    const { totalAmount, amountDue } = orderTotalAndDue(weight, rate, paid);
-    body.totalAmount = totalAmount;
-    body.amountDue = amountDue;
+
+    // Determine effective new weight respecting both initialWeightKg and finalWeightKg updates
+    const nextFinal = body.finalWeightKg !== undefined
+      ? (body.finalWeightKg === '' || body.finalWeightKg === null ? null : Number(body.finalWeightKg))
+      : order.finalWeightKg;
+    const nextInitial = body.initialWeightKg !== undefined
+      ? Number(body.initialWeightKg)
+      : order.initialWeightKg;
+    const weight = (Number(nextFinal) > 0 ? Number(nextFinal) : Number(nextInitial)) || 0;
+    const rate = body.ratePerKg !== undefined ? Number(body.ratePerKg) : Number(order.ratePerKg) || 0;
+    const paid = body.amountPaid !== undefined ? Number(body.amountPaid) : Number(order.amountPaid) || 0;
+
+    if (order.isReturn) {
+      body.totalAmount = Math.round((weight * rate + Number.EPSILON) * 100) / 100;
+      body.amountPaid = 0;
+      body.amountDue = 0;
+    } else {
+      const { totalAmount, amountDue } = orderTotalAndDue(weight, rate, paid);
+      body.totalAmount = totalAmount;
+      body.amountDue = amountDue;
+    }
+
+    // Sync customerName if customerId changed
+    const targetCustomerId = body.customerId || order.customerId;
+    const customer = await Customer.findById(targetCustomerId);
+    if (customer) {
+      body.customerName = customer.name;
+    }
+
+    // Re-sync raw material stock if weight or coilCategory changed on a non-return, non-annealed order
+    const newCoilCategory = body.coilCategory || order.coilCategory;
+    const weightChanged = Math.abs(weight - oldEffectiveWeight) > 0.0001;
+    const categoryChanged = newCoilCategory !== oldCoilCategory;
+
+    if (!order.isReturn && !order.isAnnealed && (weightChanged || categoryChanged)) {
+      if (oldCoilCategory && oldStockDeductedKg > 0) {
+        await restoreStockByCategory(oldCoilCategory, oldStockDeductedKg);
+      }
+      if (newCoilCategory && weight > 0) {
+        const stockResult = await deductStockByCategory(newCoilCategory, weight);
+        body.stockDeductedKg = stockResult.deductedKg;
+        body.stockPendingKg = stockResult.shortfallKg;
+        body.lowStockAlert = stockResult.shortfallKg > 0 || stockResult.lowStock;
+      } else {
+        body.stockDeductedKg = 0;
+        body.stockPendingKg = 0;
+        body.lowStockAlert = false;
+      }
+    }
+
     const updated = await Order.findByIdAndUpdate(req.params.id, body, { new: true, runValidators: true });
-    const customer = await Customer.findById(order.customerId);
-    if (updated.amountPaid > 0) {
+
+    // If customer wire return, keep linked ReadyStock in sync
+    if (updated.isReturn) {
+      await ReadyStock.updateMany(
+        { orderId: updated._id },
+        {
+          $set: {
+            weightKg: weight,
+            remainingStockKg: weight,
+            wireNumber: updated.wireNumber,
+            coilCategory: updated.coilCategory,
+            productionDate: updated.orderDate,
+          },
+        }
+      );
+    }
+
+    if (!updated.isReturn && updated.amountPaid > 0) {
       await syncTransactionFromOrder(updated, customer?.name || updated.customerName);
     } else {
       await deleteTransactionsForSource('Order', updated._id);
     }
-    await recalcCustomerTotals(order.customerId);
+
+    if (oldCustomerId) await recalcCustomerTotals(oldCustomerId);
+    if (updated.customerId && String(updated.customerId) !== String(oldCustomerId)) {
+      await recalcCustomerTotals(updated.customerId);
+    }
+    if (oldCoilCategory) await refreshLowStockAlerts(oldCoilCategory);
+    if (newCoilCategory && newCoilCategory !== oldCoilCategory) {
+      await refreshLowStockAlerts(newCoilCategory);
+    }
+
     await logActivity({
       req,
       action: 'UPDATE',
@@ -279,11 +353,17 @@ const deleteOrder = async (req, res, next) => {
     if (order.coilCategory && order.stockDeductedKg > 0) {
       await restoreStockByCategory(order.coilCategory, order.stockDeductedKg);
     }
+    if (order.isReturn) {
+      await ReadyStock.deleteMany({ orderId: order._id });
+    }
     await Order.findByIdAndDelete(req.params.id);
     await deleteTransactionsForSource('Order', order._id);
     await releaseAnnealingForSale(order._id);
     if (order.customerId) {
       await recalcCustomerTotals(order.customerId);
+    }
+    if (order.coilCategory) {
+      await refreshLowStockAlerts(order.coilCategory);
     }
     await logActivity({
       req,

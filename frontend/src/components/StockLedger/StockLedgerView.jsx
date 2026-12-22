@@ -20,12 +20,28 @@ import {
   Grid,
   Divider,
   TextField,
+  DialogTitle,
+  DialogContent,
+  DialogActions,
+  FormControl,
+  InputLabel,
+  Select,
+  MenuItem,
+  Snackbar,
+  Tooltip,
 } from '@mui/material';
 import ChevronLeftIcon from '@mui/icons-material/ChevronLeft';
 import ChevronRightIcon from '@mui/icons-material/ChevronRight';
 import TableChartIcon from '@mui/icons-material/TableChart';
 import PictureAsPdfIcon from '@mui/icons-material/PictureAsPdf';
-import { stockLedgerAPI } from '../../services/api';
+import EditIcon from '@mui/icons-material/Edit';
+import DeleteIcon from '@mui/icons-material/Delete';
+import {
+  stockLedgerAPI,
+  rawMaterialsAPI,
+  ordersAPI,
+  jobWorkAPI,
+} from '../../services/api';
 import {
   formatLedgerWeight,
   formatLedgerAmount,
@@ -36,13 +52,20 @@ import {
   exportStockLedgerExcel,
   exportStockLedgerPdf,
 } from '../../utils/stockLedgerExport';
+import ResponsiveDialog from '../Common/ResponsiveDialog';
+import ConfirmDialog from '../Common/ConfirmDialog';
 import { useIsMobile } from '../../hooks/useBreakpoint';
+import { usePermissions } from '../../hooks/usePermissions';
 
 const CATEGORY_CHIPS = [
   { key: 'all', label: 'All' },
   { key: 'Shiplet', label: 'Shiplet' },
   { key: 'Patri', label: 'Patri' },
 ];
+
+const COIL_CATEGORY_OPTIONS = ['Shiplet Coil', 'Patri Coil'];
+const PAYMENT_METHODS = ['Cash', 'Bank Transfer', 'Cheque'];
+const WIRE_NUMBERS = Array.from({ length: 20 }, (_, i) => i + 1);
 
 const getCurrentMonthKey = () => {
   const now = new Date();
@@ -60,6 +83,16 @@ const shortCategory = (cat) => {
   if (cat === 'Shiplet Coil') return 'Shiplet';
   if (cat === 'Patri Coil') return 'Patri';
   return cat;
+};
+
+const toDateInput = (val) => {
+  if (!val) return '';
+  const d = new Date(val);
+  if (Number.isNaN(d.getTime())) return '';
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
 };
 
 const DATE_COL_W = 74;
@@ -235,15 +268,26 @@ function MonthEndSectionCard({ title, section, nextMonthLabel, accentColor, isCo
  *
  * @param {'purchases'|'sales'} mode
  * @param {'combined'|'regular'|'processing'} scope
+ * @param {Function} [onDataChanged] optional callback after an edit or delete
  */
-export default function StockLedgerView({ mode = 'purchases', scope = 'combined' }) {
+export default function StockLedgerView({ mode = 'purchases', scope = 'combined', onDataChanged }) {
   const isMobile = useIsMobile();
+  const { isViewer } = usePermissions();
+  const canEdit = !isViewer;
+
   const [month, setMonth] = useState(getCurrentMonthKey);
   const [coilCategory, setCoilCategory] = useState('all');
   const [ledgerData, setLedgerData] = useState(null);
   const [summaryData, setSummaryData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+
+  // Edit / Delete state
+  const [editDialog, setEditDialog] = useState({ open: false, row: null, form: {} });
+  const [savingEdit, setSavingEdit] = useState(false);
+  const [deleteDialog, setDeleteDialog] = useState({ open: false, row: null });
+  const [deleting, setDeleting] = useState(false);
+  const [snack, setSnack] = useState({ open: false, message: '', severity: 'success' });
 
   const isPurchases = mode === 'purchases';
 
@@ -281,6 +325,258 @@ export default function StockLedgerView({ mode = 'purchases', scope = 'combined'
       active = false;
     };
   }, [fetchLedger]);
+
+  // --- Open Edit Dialog ---
+  const handleOpenEdit = (row) => {
+    const rf = row.rawFields || {};
+    const model = row.sourceModel;
+
+    if (model === 'RawMaterial') {
+      setEditDialog({
+        open: true,
+        row,
+        form: {
+          purchaseDate: toDateInput(rf.purchaseDate || row.date),
+          coilCategory: rf.coilCategory || row.coilCategory || 'Shiplet Coil',
+          weightInKg: String(rf.weightInKg ?? Math.abs(row.weightKg || 0)),
+          ratePerKg: String(rf.ratePerKg ?? row.ratePerKg ?? 0),
+          amountPaid: String(rf.amountPaid ?? 0),
+          paymentMethod: rf.paymentMethod || 'Cash',
+          bundles: rf.bundles ? String(rf.bundles) : '',
+          notes: rf.notes || '',
+        },
+      });
+    } else if (model === 'JobWork') {
+      setEditDialog({
+        open: true,
+        row,
+        form: {
+          arrivalDate: toDateInput(rf.arrivalDate || row.date),
+          coilCategory: rf.coilCategory || row.coilCategory || 'Shiplet Coil',
+          arrivedWeightKg: String(rf.arrivedWeightKg ?? Math.abs(row.weightKg || 0)),
+          coilRatePerKg: String(rf.coilRatePerKg ?? 0),
+          notes: rf.notes || '',
+        },
+      });
+    } else if (model === 'Order') {
+      setEditDialog({
+        open: true,
+        row,
+        form: {
+          orderDate: toDateInput(rf.orderDate || row.date),
+          wireNumber: rf.wireNumber ? String(rf.wireNumber) : (row.wireNumber ? String(row.wireNumber) : ''),
+          coilCategory: rf.coilCategory || row.coilCategory || 'Shiplet Coil',
+          weightKg: String(rf.weightKg ?? Math.abs(row.weightKg || 0)),
+          ratePerKg: String(rf.ratePerKg ?? row.ratePerKg ?? 0),
+          amountPaid: String(rf.amountPaid ?? 0),
+          paymentMethod: rf.paymentMethod || 'Cash',
+          notes: rf.notes || '',
+        },
+      });
+    } else if (model === 'JobWorkDelivery') {
+      setEditDialog({
+        open: true,
+        row,
+        form: {
+          deliveredDate: toDateInput(rf.deliveredDate || row.date),
+          wireNumber: rf.wireNumber ? String(rf.wireNumber) : (row.wireNumber ? String(row.wireNumber) : ''),
+          weightKg: String(rf.weightKg ?? Math.abs(row.weightKg || 0)),
+          labourRatePerKg: String(rf.labourRatePerKg ?? row.ratePerKg ?? 0),
+          bundles: rf.bundles ? String(rf.bundles) : '',
+          notes: rf.notes || '',
+        },
+      });
+    } else if (model === 'JobWorkExcessDelivery') {
+      setEditDialog({
+        open: true,
+        row,
+        form: {
+          deliveryDate: toDateInput(rf.deliveryDate || row.date),
+          weightKg: String(rf.weightKg ?? Math.abs(row.weightKg || 0)),
+          saleRatePerKg: String(rf.saleRatePerKg ?? row.ratePerKg ?? 0),
+          note: rf.note || '',
+        },
+      });
+    } else if (model === 'JobWorkReturn') {
+      setEditDialog({
+        open: true,
+        row,
+        form: {
+          returnDate: toDateInput(rf.returnDate || row.date),
+          coilType: rf.coilType || row.coilCategory || 'Shiplet Coil',
+          weightKg: String(rf.weightKg ?? Math.abs(row.weightKg || 0)),
+          reason: rf.reason || '',
+          note: rf.note || '',
+        },
+      });
+    }
+  };
+
+  // --- Submit Edit ---
+  const handleSaveEdit = async () => {
+    const { row, form } = editDialog;
+    if (!row || savingEdit) return;
+    const model = row.sourceModel;
+    const rf = row.rawFields || {};
+
+    setSavingEdit(true);
+    try {
+      if (model === 'RawMaterial') {
+        const w = Number(form.weightInKg);
+        const r = Number(form.ratePerKg);
+        if (!w || w <= 0 || Number.isNaN(r) || r < 0) {
+          setSnack({ open: true, message: 'Valid weight (> 0) and rate (>= 0) are required', severity: 'error' });
+          setSavingEdit(false);
+          return;
+        }
+        await rawMaterialsAPI.update(row.sourceId, {
+          coilCategory: form.coilCategory,
+          materialType: form.coilCategory,
+          weightInKg: w,
+          ratePerKg: r,
+          amountPaid: rf.isReturn ? 0 : (Number(form.amountPaid) || 0),
+          paymentMethod: form.paymentMethod,
+          bundles: Number(form.bundles) || 0,
+          purchaseDate: form.purchaseDate || undefined,
+          notes: form.notes,
+        });
+      } else if (model === 'JobWork') {
+        const w = Number(form.arrivedWeightKg);
+        const r = Number(form.coilRatePerKg) || 0;
+        if (!w || w <= 0 || r < 0) {
+          setSnack({ open: true, message: 'Valid arrived weight (> 0) is required', severity: 'error' });
+          setSavingEdit(false);
+          return;
+        }
+        await jobWorkAPI.update(row.sourceId, {
+          coilCategory: form.coilCategory,
+          arrivedWeightKg: w,
+          coilRatePerKg: r,
+          arrivalDate: form.arrivalDate || undefined,
+          notes: form.notes,
+        });
+      } else if (model === 'Order') {
+        const w = Number(form.weightKg);
+        const r = Number(form.ratePerKg);
+        if (!w || w <= 0 || Number.isNaN(r) || r < 0) {
+          setSnack({ open: true, message: 'Valid weight (> 0) and rate (>= 0) are required', severity: 'error' });
+          setSavingEdit(false);
+          return;
+        }
+        const payload = {
+          coilCategory: form.coilCategory,
+          ratePerKg: r,
+          orderDate: form.orderDate || undefined,
+          notes: form.notes,
+        };
+        if (form.wireNumber) payload.wireNumber = Number(form.wireNumber);
+        if (rf.finalWeightKg != null && Number(rf.finalWeightKg) > 0) {
+          payload.finalWeightKg = w;
+        } else {
+          payload.initialWeightKg = w;
+        }
+        if (!rf.isReturn) {
+          payload.amountPaid = Number(form.amountPaid) || 0;
+          payload.paymentMethod = form.paymentMethod;
+        }
+        await ordersAPI.update(row.sourceId, payload);
+      } else if (model === 'JobWorkDelivery') {
+        const w = Number(form.weightKg);
+        const r = Number(form.labourRatePerKg) || 0;
+        if (!w || w <= 0 || r < 0) {
+          setSnack({ open: true, message: 'Valid delivery weight (> 0) is required', severity: 'error' });
+          setSavingEdit(false);
+          return;
+        }
+        await jobWorkAPI.updateDelivery(row.jobWorkId, row.deliveryId || row.sourceId, {
+          weightKg: w,
+          labourRatePerKg: r,
+          wireNumber: form.wireNumber ? Number(form.wireNumber) : undefined,
+          bundles: Number(form.bundles) || 0,
+          deliveredDate: form.deliveredDate || undefined,
+          notes: form.notes,
+        });
+      } else if (model === 'JobWorkExcessDelivery') {
+        const w = Number(form.weightKg);
+        const r = Number(form.saleRatePerKg);
+        if (!w || w <= 0 || Number.isNaN(r) || r < 0) {
+          setSnack({ open: true, message: 'Valid weight (> 0) and sale rate (>= 0) are required', severity: 'error' });
+          setSavingEdit(false);
+          return;
+        }
+        await jobWorkAPI.updateExcessDelivery(row.jobWorkId, row.sourceId, {
+          weightKg: w,
+          saleRatePerKg: r,
+          deliveryDate: form.deliveryDate || undefined,
+          note: form.note,
+        });
+      } else if (model === 'JobWorkReturn') {
+        const w = Number(form.weightKg);
+        if (!w || w <= 0) {
+          setSnack({ open: true, message: 'Valid return weight (> 0) is required', severity: 'error' });
+          setSavingEdit(false);
+          return;
+        }
+        await jobWorkAPI.updateReturn(row.jobWorkId, row.sourceId, {
+          weightKg: w,
+          coilType: form.coilType,
+          returnDate: form.returnDate || undefined,
+          reason: form.reason,
+          note: form.note,
+        });
+      }
+
+      setEditDialog({ open: false, row: null, form: {} });
+      setSnack({ open: true, message: 'Entry updated — all ledgers and stock recalculated', severity: 'success' });
+      await fetchLedger();
+      if (onDataChanged) onDataChanged();
+    } catch (err) {
+      setSnack({
+        open: true,
+        message: err.response?.data?.message || 'Failed to update entry',
+        severity: 'error',
+      });
+    } finally {
+      setSavingEdit(false);
+    }
+  };
+
+  // --- Confirm Delete ---
+  const handleConfirmDelete = async () => {
+    const { row } = deleteDialog;
+    if (!row || deleting) return;
+    const model = row.sourceModel;
+
+    setDeleting(true);
+    try {
+      if (model === 'RawMaterial') {
+        await rawMaterialsAPI.delete(row.sourceId);
+      } else if (model === 'JobWork') {
+        await jobWorkAPI.delete(row.sourceId);
+      } else if (model === 'Order') {
+        await ordersAPI.delete(row.sourceId);
+      } else if (model === 'JobWorkDelivery') {
+        await jobWorkAPI.deleteDelivery(row.jobWorkId, row.deliveryId || row.sourceId);
+      } else if (model === 'JobWorkExcessDelivery') {
+        await jobWorkAPI.deleteExcessDelivery(row.jobWorkId, row.sourceId);
+      } else if (model === 'JobWorkReturn') {
+        await jobWorkAPI.deleteReturn(row.jobWorkId, row.sourceId);
+      }
+
+      setDeleteDialog({ open: false, row: null });
+      setSnack({ open: true, message: 'Entry deleted — all ledgers and stock recalculated', severity: 'success' });
+      await fetchLedger();
+      if (onDataChanged) onDataChanged();
+    } catch (err) {
+      setSnack({
+        open: true,
+        message: err.response?.data?.message || 'Failed to delete entry',
+        severity: 'error',
+      });
+    } finally {
+      setDeleting(false);
+    }
+  };
 
   const rows = ledgerData?.rows || [];
   const openingRow = isPurchases ? rows.find((r) => r.rowType === 'opening') : null;
@@ -339,7 +635,49 @@ export default function StockLedgerView({ mode = 'purchases', scope = 'combined'
     });
   };
 
-  const colCount = isPurchases ? 8 : 7;
+  const colCount = (isPurchases ? 8 : 7) + (canEdit ? 1 : 0);
+
+  const getEditTitle = (row) => {
+    if (!row) return 'Edit Entry';
+    const party = row.supplierName || row.partyName || '';
+    switch (row.sourceModel) {
+      case 'RawMaterial':
+        return `${row.isReturn ? 'Edit Coil Return' : 'Edit Coil Purchase'} — ${party}`;
+      case 'JobWork':
+        return `Edit Processing Arrival — ${party}`;
+      case 'Order':
+        return `${row.isReturn ? 'Edit Wire Return' : 'Edit Wire Sale'} — ${party}`;
+      case 'JobWorkDelivery':
+        return `Edit Processing Delivery — ${party}`;
+      case 'JobWorkExcessDelivery':
+        return `Edit Excess Delivery — ${party}`;
+      case 'JobWorkReturn':
+        return `Edit Processing Return — ${party}`;
+      default:
+        return 'Edit Entry';
+    }
+  };
+
+  const getDeleteMessage = (row) => {
+    if (!row) return '';
+    const party = row.supplierName || row.partyName || 'this party';
+    const dt = formatKhataDate(row.date);
+    const wt = formatLedgerWeight(Math.abs(row.weightKg || 0));
+    const amt = formatLedgerAmount(Math.abs(row.amount || 0));
+    return `Delete entry for ${party} (${dt}, ${wt} kg, Rs. ${amt})? This will automatically reverse stock, party ledger balances, linked transactions, and month-end totals.`;
+  };
+
+  const editModel = editDialog.row?.sourceModel;
+  const editRf = editDialog.row?.rawFields || {};
+  const livePreviewAmount = (() => {
+    const f = editDialog.form || {};
+    if (editModel === 'RawMaterial') return (Number(f.weightInKg) || 0) * (Number(f.ratePerKg) || 0);
+    if (editModel === 'Order') return (Number(f.weightKg) || 0) * (Number(f.ratePerKg) || 0);
+    if (editModel === 'JobWork') return (Number(f.arrivedWeightKg) || 0) * (Number(f.coilRatePerKg) || 0);
+    if (editModel === 'JobWorkDelivery') return (Number(f.weightKg) || 0) * (Number(f.labourRatePerKg) || 0);
+    if (editModel === 'JobWorkExcessDelivery') return (Number(f.weightKg) || 0) * (Number(f.saleRatePerKg) || 0);
+    return null;
+  })();
 
   return (
     <Box>
@@ -489,6 +827,11 @@ export default function StockLedgerView({ mode = 'purchases', scope = 'combined'
                   </TableCell>
                   <TableCell align="right" sx={headCellSx}>Total Weight</TableCell>
                   <TableCell align="right" sx={headCellSx}>Average</TableCell>
+                  {canEdit && (
+                    <TableCell align="center" sx={{ ...headCellSx, width: 78 }}>
+                      Actions
+                    </TableCell>
+                  )}
                 </TableRow>
               </TableHead>
               <TableBody>
@@ -546,6 +889,7 @@ export default function StockLedgerView({ mode = 'purchases', scope = 'combined'
                       >
                         {formatLedgerAverage(openingRow?.average ?? 0)}
                       </TableCell>
+                      {canEdit && <TableCell sx={{ ...baseCellSx, bgcolor: OPENING_BG }} />}
                     </TableRow>
 
                     {entryRows.length === 0 ? (
@@ -634,6 +978,33 @@ export default function StockLedgerView({ mode = 'purchases', scope = 'combined'
                             >
                               {formatLedgerAverage(row.average)}
                             </TableCell>
+                            {canEdit && (
+                              <TableCell align="center" sx={{ ...baseCellSx, px: 0.5 }}>
+                                {row.sourceId && (
+                                  <Stack direction="row" spacing={0.25} justifyContent="center">
+                                    <Tooltip title="Edit entry">
+                                      <IconButton
+                                        size="small"
+                                        onClick={() => handleOpenEdit(row)}
+                                        sx={{ p: 0.4 }}
+                                      >
+                                        <EditIcon sx={{ fontSize: 16 }} />
+                                      </IconButton>
+                                    </Tooltip>
+                                    <Tooltip title="Delete entry">
+                                      <IconButton
+                                        size="small"
+                                        color="error"
+                                        onClick={() => setDeleteDialog({ open: true, row })}
+                                        sx={{ p: 0.4 }}
+                                      >
+                                        <DeleteIcon sx={{ fontSize: 16 }} />
+                                      </IconButton>
+                                    </Tooltip>
+                                  </Stack>
+                                )}
+                              </TableCell>
+                            )}
                           </TableRow>
                         );
                       })
@@ -657,6 +1028,11 @@ export default function StockLedgerView({ mode = 'purchases', scope = 'combined'
                   <TableCell align="right" sx={{ ...headCellSx, borderLeft: '2px solid rgba(255,255,255,0.28)' }}>
                     Total amount
                   </TableCell>
+                  {canEdit && (
+                    <TableCell align="center" sx={{ ...headCellSx, width: 78 }}>
+                      Actions
+                    </TableCell>
+                  )}
                 </TableRow>
               </TableHead>
               <TableBody>
@@ -781,6 +1157,33 @@ export default function StockLedgerView({ mode = 'purchases', scope = 'combined'
                         >
                           {formatLedgerAmount(row.totalAmount)}
                         </TableCell>
+                        {canEdit && (
+                          <TableCell align="center" sx={{ ...baseCellSx, px: 0.5 }}>
+                            {row.sourceId && (
+                              <Stack direction="row" spacing={0.25} justifyContent="center">
+                                <Tooltip title="Edit entry">
+                                  <IconButton
+                                    size="small"
+                                    onClick={() => handleOpenEdit(row)}
+                                    sx={{ p: 0.4 }}
+                                  >
+                                    <EditIcon sx={{ fontSize: 16 }} />
+                                  </IconButton>
+                                </Tooltip>
+                                <Tooltip title="Delete entry">
+                                  <IconButton
+                                    size="small"
+                                    color="error"
+                                    onClick={() => setDeleteDialog({ open: true, row })}
+                                    sx={{ p: 0.4 }}
+                                  >
+                                    <DeleteIcon sx={{ fontSize: 16 }} />
+                                  </IconButton>
+                                </Tooltip>
+                              </Stack>
+                            )}
+                          </TableCell>
+                        )}
                       </TableRow>
                     );
                   })
@@ -861,6 +1264,9 @@ export default function StockLedgerView({ mode = 'purchases', scope = 'combined'
                     >
                       {formatLedgerAmount(soldTotals.amount)}
                     </TableCell>
+                    {canEdit && (
+                      <TableCell sx={{ ...baseCellSx, bgcolor: FOOTER_BG, borderTop: '2px solid #94A3B8' }} />
+                    )}
                   </TableRow>
                 </TableFooter>
               )}
@@ -921,6 +1327,436 @@ export default function StockLedgerView({ mode = 'purchases', scope = 'combined'
           </Grid>
         )}
       </Paper>
+
+      {/* Edit Entry Dialog */}
+      <ResponsiveDialog
+        open={editDialog.open}
+        onClose={() => !savingEdit && setEditDialog({ open: false, row: null, form: {} })}
+        maxWidth="xs"
+        fullWidth
+      >
+        <DialogTitle sx={{ pb: 1 }}>{getEditTitle(editDialog.row)}</DialogTitle>
+        <DialogContent dividers>
+          {editModel === 'RawMaterial' && (
+            <Stack spacing={1.5} sx={{ mt: 0.5 }}>
+              <TextField
+                fullWidth
+                size="small"
+                type="date"
+                label="Date"
+                value={editDialog.form.purchaseDate || ''}
+                onChange={(e) => setEditDialog((p) => ({ ...p, form: { ...p.form, purchaseDate: e.target.value } }))}
+                InputLabelProps={{ shrink: true }}
+              />
+              <FormControl fullWidth size="small">
+                <InputLabel>Coil Category</InputLabel>
+                <Select
+                  label="Coil Category"
+                  value={editDialog.form.coilCategory || 'Shiplet Coil'}
+                  onChange={(e) => setEditDialog((p) => ({ ...p, form: { ...p.form, coilCategory: e.target.value } }))}
+                >
+                  {COIL_CATEGORY_OPTIONS.map((c) => (
+                    <MenuItem key={c} value={c}>{c}</MenuItem>
+                  ))}
+                </Select>
+              </FormControl>
+              <TextField
+                fullWidth
+                size="small"
+                type="number"
+                label="Weight (kg)"
+                value={editDialog.form.weightInKg ?? ''}
+                onChange={(e) => setEditDialog((p) => ({ ...p, form: { ...p.form, weightInKg: e.target.value } }))}
+                required
+              />
+              <TextField
+                fullWidth
+                size="small"
+                type="number"
+                label="Rate per kg"
+                value={editDialog.form.ratePerKg ?? ''}
+                onChange={(e) => setEditDialog((p) => ({ ...p, form: { ...p.form, ratePerKg: e.target.value } }))}
+                required
+              />
+              {!editRf.isReturn && (
+                <>
+                  <TextField
+                    fullWidth
+                    size="small"
+                    type="number"
+                    label="Amount Paid"
+                    value={editDialog.form.amountPaid ?? ''}
+                    onChange={(e) => setEditDialog((p) => ({ ...p, form: { ...p.form, amountPaid: e.target.value } }))}
+                  />
+                  <FormControl fullWidth size="small">
+                    <InputLabel>Payment Method</InputLabel>
+                    <Select
+                      label="Payment Method"
+                      value={editDialog.form.paymentMethod || 'Cash'}
+                      onChange={(e) => setEditDialog((p) => ({ ...p, form: { ...p.form, paymentMethod: e.target.value } }))}
+                    >
+                      {PAYMENT_METHODS.map((m) => (
+                        <MenuItem key={m} value={m}>{m}</MenuItem>
+                      ))}
+                    </Select>
+                  </FormControl>
+                </>
+              )}
+              <TextField
+                fullWidth
+                size="small"
+                type="number"
+                label="Bundles (optional)"
+                value={editDialog.form.bundles ?? ''}
+                onChange={(e) => setEditDialog((p) => ({ ...p, form: { ...p.form, bundles: e.target.value } }))}
+              />
+              <TextField
+                fullWidth
+                size="small"
+                label="Notes"
+                value={editDialog.form.notes || ''}
+                onChange={(e) => setEditDialog((p) => ({ ...p, form: { ...p.form, notes: e.target.value } }))}
+              />
+            </Stack>
+          )}
+
+          {editModel === 'JobWork' && (
+            <Stack spacing={1.5} sx={{ mt: 0.5 }}>
+              <TextField
+                fullWidth
+                size="small"
+                type="date"
+                label="Arrival Date"
+                value={editDialog.form.arrivalDate || ''}
+                onChange={(e) => setEditDialog((p) => ({ ...p, form: { ...p.form, arrivalDate: e.target.value } }))}
+                InputLabelProps={{ shrink: true }}
+              />
+              <FormControl fullWidth size="small">
+                <InputLabel>Coil Category</InputLabel>
+                <Select
+                  label="Coil Category"
+                  value={editDialog.form.coilCategory || 'Shiplet Coil'}
+                  onChange={(e) => setEditDialog((p) => ({ ...p, form: { ...p.form, coilCategory: e.target.value } }))}
+                >
+                  {COIL_CATEGORY_OPTIONS.map((c) => (
+                    <MenuItem key={c} value={c}>{c}</MenuItem>
+                  ))}
+                </Select>
+              </FormControl>
+              <TextField
+                fullWidth
+                size="small"
+                type="number"
+                label="Arrived Weight (kg)"
+                value={editDialog.form.arrivedWeightKg ?? ''}
+                onChange={(e) => setEditDialog((p) => ({ ...p, form: { ...p.form, arrivedWeightKg: e.target.value } }))}
+                required
+              />
+              <TextField
+                fullWidth
+                size="small"
+                type="number"
+                label="Coil Rate per kg (0 = running avg)"
+                value={editDialog.form.coilRatePerKg ?? ''}
+                onChange={(e) => setEditDialog((p) => ({ ...p, form: { ...p.form, coilRatePerKg: e.target.value } }))}
+              />
+              <TextField
+                fullWidth
+                size="small"
+                label="Notes"
+                value={editDialog.form.notes || ''}
+                onChange={(e) => setEditDialog((p) => ({ ...p, form: { ...p.form, notes: e.target.value } }))}
+              />
+            </Stack>
+          )}
+
+          {editModel === 'Order' && (
+            <Stack spacing={1.5} sx={{ mt: 0.5 }}>
+              <TextField
+                fullWidth
+                size="small"
+                type="date"
+                label="Order Date"
+                value={editDialog.form.orderDate || ''}
+                onChange={(e) => setEditDialog((p) => ({ ...p, form: { ...p.form, orderDate: e.target.value } }))}
+                InputLabelProps={{ shrink: true }}
+              />
+              <FormControl fullWidth size="small">
+                <InputLabel>Wire Number</InputLabel>
+                <Select
+                  label="Wire Number"
+                  value={editDialog.form.wireNumber || ''}
+                  onChange={(e) => setEditDialog((p) => ({ ...p, form: { ...p.form, wireNumber: e.target.value } }))}
+                >
+                  {WIRE_NUMBERS.map((n) => (
+                    <MenuItem key={n} value={String(n)}>Wire #{n}</MenuItem>
+                  ))}
+                </Select>
+              </FormControl>
+              <FormControl fullWidth size="small">
+                <InputLabel>Coil Category</InputLabel>
+                <Select
+                  label="Coil Category"
+                  value={editDialog.form.coilCategory || 'Shiplet Coil'}
+                  onChange={(e) => setEditDialog((p) => ({ ...p, form: { ...p.form, coilCategory: e.target.value } }))}
+                >
+                  {COIL_CATEGORY_OPTIONS.map((c) => (
+                    <MenuItem key={c} value={c}>{c}</MenuItem>
+                  ))}
+                </Select>
+              </FormControl>
+              <TextField
+                fullWidth
+                size="small"
+                type="number"
+                label={editRf.finalWeightKg > 0 ? 'Final Weight (kg)' : 'Weight (kg)'}
+                value={editDialog.form.weightKg ?? ''}
+                onChange={(e) => setEditDialog((p) => ({ ...p, form: { ...p.form, weightKg: e.target.value } }))}
+                required
+              />
+              <TextField
+                fullWidth
+                size="small"
+                type="number"
+                label="Rate per kg"
+                value={editDialog.form.ratePerKg ?? ''}
+                onChange={(e) => setEditDialog((p) => ({ ...p, form: { ...p.form, ratePerKg: e.target.value } }))}
+                required
+              />
+              {!editRf.isReturn && (
+                <>
+                  <TextField
+                    fullWidth
+                    size="small"
+                    type="number"
+                    label="Amount Paid"
+                    value={editDialog.form.amountPaid ?? ''}
+                    onChange={(e) => setEditDialog((p) => ({ ...p, form: { ...p.form, amountPaid: e.target.value } }))}
+                  />
+                  <FormControl fullWidth size="small">
+                    <InputLabel>Payment Method</InputLabel>
+                    <Select
+                      label="Payment Method"
+                      value={editDialog.form.paymentMethod || 'Cash'}
+                      onChange={(e) => setEditDialog((p) => ({ ...p, form: { ...p.form, paymentMethod: e.target.value } }))}
+                    >
+                      {PAYMENT_METHODS.map((m) => (
+                        <MenuItem key={m} value={m}>{m}</MenuItem>
+                      ))}
+                    </Select>
+                  </FormControl>
+                </>
+              )}
+              <TextField
+                fullWidth
+                size="small"
+                label="Notes"
+                value={editDialog.form.notes || ''}
+                onChange={(e) => setEditDialog((p) => ({ ...p, form: { ...p.form, notes: e.target.value } }))}
+              />
+            </Stack>
+          )}
+
+          {editModel === 'JobWorkDelivery' && (
+            <Stack spacing={1.5} sx={{ mt: 0.5 }}>
+              {editDialog.row?.isGroupedMultiLot && (
+                <Alert severity="info" sx={{ py: 0.5 }}>
+                  This delivery was split across multiple coil lots. To change weight cleanly, delete it and re-record.
+                </Alert>
+              )}
+              <TextField
+                fullWidth
+                size="small"
+                type="date"
+                label="Delivered Date"
+                value={editDialog.form.deliveredDate || ''}
+                onChange={(e) => setEditDialog((p) => ({ ...p, form: { ...p.form, deliveredDate: e.target.value } }))}
+                InputLabelProps={{ shrink: true }}
+              />
+              <FormControl fullWidth size="small">
+                <InputLabel>Wire Number</InputLabel>
+                <Select
+                  label="Wire Number"
+                  value={editDialog.form.wireNumber || ''}
+                  onChange={(e) => setEditDialog((p) => ({ ...p, form: { ...p.form, wireNumber: e.target.value } }))}
+                >
+                  <MenuItem value="">—</MenuItem>
+                  {WIRE_NUMBERS.map((n) => (
+                    <MenuItem key={n} value={String(n)}>Wire #{n}</MenuItem>
+                  ))}
+                </Select>
+              </FormControl>
+              <TextField
+                fullWidth
+                size="small"
+                type="number"
+                label="Weight (kg)"
+                value={editDialog.form.weightKg ?? ''}
+                disabled={Boolean(editDialog.row?.isGroupedMultiLot)}
+                onChange={(e) => setEditDialog((p) => ({ ...p, form: { ...p.form, weightKg: e.target.value } }))}
+                required
+              />
+              <TextField
+                fullWidth
+                size="small"
+                type="number"
+                label="Labour Rate per kg"
+                value={editDialog.form.labourRatePerKg ?? ''}
+                onChange={(e) => setEditDialog((p) => ({ ...p, form: { ...p.form, labourRatePerKg: e.target.value } }))}
+              />
+              <TextField
+                fullWidth
+                size="small"
+                label="Notes"
+                value={editDialog.form.notes || ''}
+                onChange={(e) => setEditDialog((p) => ({ ...p, form: { ...p.form, notes: e.target.value } }))}
+              />
+            </Stack>
+          )}
+
+          {editModel === 'JobWorkExcessDelivery' && (
+            <Stack spacing={1.5} sx={{ mt: 0.5 }}>
+              <TextField
+                fullWidth
+                size="small"
+                type="date"
+                label="Delivery Date"
+                value={editDialog.form.deliveryDate || ''}
+                onChange={(e) => setEditDialog((p) => ({ ...p, form: { ...p.form, deliveryDate: e.target.value } }))}
+                InputLabelProps={{ shrink: true }}
+              />
+              <TextField
+                fullWidth
+                size="small"
+                type="number"
+                label="Excess Weight (kg)"
+                value={editDialog.form.weightKg ?? ''}
+                onChange={(e) => setEditDialog((p) => ({ ...p, form: { ...p.form, weightKg: e.target.value } }))}
+                required
+              />
+              <TextField
+                fullWidth
+                size="small"
+                type="number"
+                label="Sale Rate per kg"
+                value={editDialog.form.saleRatePerKg ?? ''}
+                onChange={(e) => setEditDialog((p) => ({ ...p, form: { ...p.form, saleRatePerKg: e.target.value } }))}
+                required
+              />
+              <TextField
+                fullWidth
+                size="small"
+                label="Note"
+                value={editDialog.form.note || ''}
+                onChange={(e) => setEditDialog((p) => ({ ...p, form: { ...p.form, note: e.target.value } }))}
+              />
+            </Stack>
+          )}
+
+          {editModel === 'JobWorkReturn' && (
+            <Stack spacing={1.5} sx={{ mt: 0.5 }}>
+              <TextField
+                fullWidth
+                size="small"
+                type="date"
+                label="Return Date"
+                value={editDialog.form.returnDate || ''}
+                onChange={(e) => setEditDialog((p) => ({ ...p, form: { ...p.form, returnDate: e.target.value } }))}
+                InputLabelProps={{ shrink: true }}
+              />
+              <FormControl fullWidth size="small">
+                <InputLabel>Coil Type</InputLabel>
+                <Select
+                  label="Coil Type"
+                  value={editDialog.form.coilType || 'Shiplet Coil'}
+                  onChange={(e) => setEditDialog((p) => ({ ...p, form: { ...p.form, coilType: e.target.value } }))}
+                >
+                  {COIL_CATEGORY_OPTIONS.map((c) => (
+                    <MenuItem key={c} value={c}>{c}</MenuItem>
+                  ))}
+                </Select>
+              </FormControl>
+              <TextField
+                fullWidth
+                size="small"
+                type="number"
+                label="Returned Weight (kg)"
+                value={editDialog.form.weightKg ?? ''}
+                onChange={(e) => setEditDialog((p) => ({ ...p, form: { ...p.form, weightKg: e.target.value } }))}
+                required
+              />
+              <TextField
+                fullWidth
+                size="small"
+                label="Reason"
+                value={editDialog.form.reason || ''}
+                onChange={(e) => setEditDialog((p) => ({ ...p, form: { ...p.form, reason: e.target.value } }))}
+              />
+              <TextField
+                fullWidth
+                size="small"
+                label="Note"
+                value={editDialog.form.note || ''}
+                onChange={(e) => setEditDialog((p) => ({ ...p, form: { ...p.form, note: e.target.value } }))}
+              />
+            </Stack>
+          )}
+
+          {livePreviewAmount != null && (
+            <Box
+              sx={{
+                mt: 2,
+                p: 1.25,
+                borderRadius: 1,
+                bgcolor: '#F1F5F9',
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+              }}
+            >
+              <Typography variant="caption" color="text.secondary" fontWeight={600}>
+                Calculated Amount
+              </Typography>
+              <Typography variant="subtitle2" fontWeight={700} color="#0F172A">
+                Rs. {formatLedgerAmount(livePreviewAmount)}
+              </Typography>
+            </Box>
+          )}
+        </DialogContent>
+        <DialogActions>
+          <Button
+            onClick={() => setEditDialog({ open: false, row: null, form: {} })}
+            disabled={savingEdit}
+          >
+            Cancel
+          </Button>
+          <Button variant="contained" onClick={handleSaveEdit} disabled={savingEdit}>
+            {savingEdit ? 'Saving...' : 'Save Changes'}
+          </Button>
+        </DialogActions>
+      </ResponsiveDialog>
+
+      {/* Delete Confirmation Dialog */}
+      <ConfirmDialog
+        open={deleteDialog.open}
+        title="Delete Ledger Entry"
+        message={getDeleteMessage(deleteDialog.row)}
+        onConfirm={handleConfirmDelete}
+        onCancel={() => !deleting && setDeleteDialog({ open: false, row: null })}
+      />
+
+      <Snackbar
+        open={snack.open}
+        autoHideDuration={5000}
+        onClose={() => setSnack((p) => ({ ...p, open: false }))}
+      >
+        <Alert
+          severity={snack.severity}
+          onClose={() => setSnack((p) => ({ ...p, open: false }))}
+        >
+          {snack.message}
+        </Alert>
+      </Snackbar>
     </Box>
   );
 }

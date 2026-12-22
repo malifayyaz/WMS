@@ -250,7 +250,7 @@ export default function RawMaterials() {
       </Box>
 
       {scopeTab !== 'regular' || regularView === 'ledger' ? (
-        <StockLedgerView mode="purchases" scope={scopeTab} />
+        <StockLedgerView mode="purchases" scope={scopeTab} onDataChanged={fetchList} />
       ) : (
         <>
           <Grid container spacing={2} sx={{ mb: 2 }}>
