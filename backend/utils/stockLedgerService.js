@@ -57,15 +57,18 @@ function parseMonthParam(monthStr) {
 }
 
 function formatMonthKey(date) {
+  if (typeof date === 'string' && /^\d{4}-\d{2}-\d{2}/.test(date.trim())) {
+    return date.trim().slice(0, 7);
+  }
   const d = new Date(date);
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const y = d.getUTCFullYear();
+  const m = String(d.getUTCMonth() + 1).padStart(2, '0');
   return `${y}-${m}`;
 }
 
 function getMonthBoundaries(year, month) {
-  const start = new Date(year, month - 1, 1, 0, 0, 0, 0);
-  const end = new Date(year, month, 0, 23, 59, 59, 999);
+  const start = new Date(Date.UTC(year, month - 1, 1, 0, 0, 0, 0));
+  const end = new Date(Date.UTC(year, month, 0, 23, 59, 59, 999));
   return { start, end };
 }
 
@@ -603,13 +606,15 @@ function computeFromLoadedData(loaded, scope, categoryFilter) {
   const startMonth = anchor.startMonth;
   const closeDateStart = anchor.hasPeriodClose && anchor.closeDate
     ? new Date(
-        anchor.closeDate.getFullYear(),
-        anchor.closeDate.getMonth(),
-        anchor.closeDate.getDate(),
-        0,
-        0,
-        0,
-        0
+        Date.UTC(
+          anchor.closeDate.getUTCFullYear(),
+          anchor.closeDate.getUTCMonth(),
+          anchor.closeDate.getUTCDate(),
+          0,
+          0,
+          0,
+          0
+        )
       )
     : null;
 

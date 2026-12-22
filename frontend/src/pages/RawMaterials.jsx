@@ -28,7 +28,17 @@ import { usePermissions } from '../hooks/usePermissions';
 const paymentMethods = ['Cash', 'Bank Transfer', 'Cheque'];
 const COIL_CATEGORIES = ['Shiplet Coil', 'Patri Coil'];
 const WIRE_NUMBERS = Array.from({ length: 20 }, (_, i) => i + 1);
-const toInputDate = (value) => (value ? new Date(value).toISOString().slice(0, 10) : '');
+const getLocalToday = () => {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+};
+const toInputDate = (value) => {
+  if (!value) return '';
+  if (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}/.test(value.trim())) return value.trim().slice(0, 10);
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return '';
+  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}`;
+};
 
 export default function RawMaterials() {
   const { isViewer } = usePermissions();
@@ -86,7 +96,7 @@ export default function RawMaterials() {
   useEffect(() => { setPage(0); fetchList(); }, [tab]);
 
   const handleOpenAdd = (defaultType = 'Coil') => {
-    const today = new Date().toISOString().slice(0, 10);
+    const today = getLocalToday();
     const isWire = defaultType === 'Wire' || tab === 3;
     setForm({
       purchaseType: isWire ? 'Wire' : 'Coil',
@@ -164,7 +174,7 @@ export default function RawMaterials() {
       payload.sendForAnnealing = true;
       payload.annealingWeightKg = Number(form.annealingWeightKg) || Number(form.weightInKg);
       payload.annealingBundles = Number(form.annealingBundles) || Number(form.bundles) || 0;
-      payload.annealingSentDate = form.annealingSentDate || new Date().toISOString().slice(0, 10);
+      payload.annealingSentDate = form.annealingSentDate || getLocalToday();
       payload.annealingNotes = form.annealingNotes || '';
     } else {
       delete payload.sendForAnnealing;
@@ -544,7 +554,7 @@ export default function RawMaterials() {
                         sendForAnnealing: checked,
                         annealingWeightKg: checked && !f.annealingWeightKg ? f.weightInKg : f.annealingWeightKg,
                         annealingBundles: checked && !f.annealingBundles ? f.bundles : f.annealingBundles,
-                        annealingSentDate: f.annealingSentDate || new Date().toISOString().slice(0, 10),
+                        annealingSentDate: f.annealingSentDate || getLocalToday(),
                       }));
                     }}
                     color="primary"
@@ -575,7 +585,7 @@ export default function RawMaterials() {
                     fullWidth
                     type="date"
                     label="Sent date"
-                    value={form.annealingSentDate || new Date().toISOString().slice(0, 10)}
+                    value={form.annealingSentDate || getLocalToday()}
                     onChange={(e) => setForm((f) => ({ ...f, annealingSentDate: e.target.value }))}
                     margin="dense"
                     InputLabelProps={{ shrink: true }}

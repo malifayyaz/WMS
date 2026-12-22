@@ -22,7 +22,17 @@ import { useIsMobile } from '../hooks/useBreakpoint';
 
 const statuses = ['Outer', 'In Process', 'Done'];
 const paymentMethods = ['Cash', 'Bank Transfer', 'Cheque'];
-const toInputDate = (value) => (value ? new Date(value).toISOString().slice(0, 10) : '');
+const getLocalToday = () => {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+};
+const toInputDate = (value) => {
+  if (!value) return '';
+  if (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}/.test(value.trim())) return value.trim().slice(0, 10);
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return '';
+  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}`;
+};
 const defaultCoilCategoryForWire = (wireNumber) => (Number(wireNumber) === 20 ? 'Patri Coil' : 'Shiplet Coil');
 
 export default function Orders() {
@@ -95,7 +105,7 @@ export default function Orders() {
     setForm({
       customerId: customers[0]?._id || '', wireNumber: '', coilCategory: '', wireSize: '', initialWeightKg: '',
       ratePerKg: '', amountPaid: 0, paymentMethod: 'Cash', soldBy: '',
-      orderDate: new Date().toISOString().slice(0, 10), notes: '',
+      orderDate: getLocalToday(), notes: '',
     });
     setStockPreview(null);
     setEditingId(null);

@@ -39,10 +39,16 @@ export function formatLedgerAverage(val) {
 
 export function formatKhataDate(dateVal) {
   if (!dateVal) return '';
+  const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  if (typeof dateVal === 'string' && /^\d{4}-\d{2}-\d{2}/.test(dateVal.trim())) {
+    const [, m, day] = dateVal.trim().slice(0, 10).split('-').map(Number);
+    if (m >= 1 && m <= 12 && day >= 1 && day <= 31) {
+      return `${day}-${months[m - 1]}`;
+    }
+  }
   const d = new Date(dateVal);
   if (Number.isNaN(d.getTime())) return '';
-  const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-  return `${d.getDate()}-${months[d.getMonth()]}`;
+  return `${d.getUTCDate()}-${months[d.getUTCMonth()]}`;
 }
 
 export function formatMonthHeading(monthKey) {
